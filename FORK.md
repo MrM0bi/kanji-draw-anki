@@ -341,11 +341,15 @@ other deck's cards in one go, so they keep their reviews. It's a one-time tool, 
 The ready package is [`Migration/dist/kanji_draw_migration.ankiaddon`](Migration/dist/kanji_draw_migration.ankiaddon),
 built by `Tools/build_addons.py` (a test fails if it is stale).
 
-- **Matching:** same glyph in `Kanji` (upstream's 篭 = this deck's 籠), Card 1 → Card 1, Card 2 → Card 2. Note types
-  are found by their fields, so renamed ones work, and upstream v1's old field names too.
-- **Direction:** chosen in the dialog, preselected away from the deck with more studied cards. Fork → upstream
-  transfers the same scheduling, history, states and tags, but no own edits (upstream has no free fields for them).
-  The fork's primitives have no upstream partner; they keep their progress and stay in the fork's deck.
+- **Modes:** *Einfach* finds upstream's and this deck by their note types and only asks for the direction
+  (preselected away from the one with more studied cards). *Erweitert* works for any two decks (subdecks included):
+  the user picks the decks, the field to match by on each side (with example values), and a target card or none
+  for each source card; a table shows some matched note pairs (hover for the whole note).
+- **Matching:** same value in the match field (`Kanji` in the easy mode; upstream's 篭 = this deck's 籠), Card 1 →
+  Card 1, Card 2 → Card 2 unless mapped otherwise. Upstream's and the fork's note types are found by their fields, so
+  renamed ones and upstream v1's old field names work. Fork → upstream transfers the same scheduling, history,
+  states and tags, but no own edits (upstream has no free fields for them). The fork's primitives have no upstream
+  partner; they keep their progress and stay in the fork's deck.
 - **Transferred:** the scheduling of studied cards, including FSRS memory state, through Anki's card API, so a normal
   sync uploads it. Also suspended, buried and flagged new cards, tags, and optionally the old deck's options preset.
   The review history is *copied* with new ids, because AnkiWeb ignores entries it already has, so a move would not
@@ -358,7 +362,8 @@ built by `Tools/build_addons.py` (a test fails if it is stale).
   studied are skipped, a second run changes nothing, and cards in filtered decks block the run. Only after a clean
   check does it offer to delete the old notes and their empty deck.
 - **Tests:** [`Tests/migration/`](Tests/migration/test_migration.py) covers SM-2 and FSRS, all card states, re-runs,
-  deletion, filtered decks, older versions and the way back. It also syncs to a second device through Anki's own sync
+  deletion, filtered decks, older versions, the way back and other decks (own note types, differently named key
+  fields, remapped and skipped cards, nested decks). It also syncs to a second device through Anki's own sync
   server, there and back, and checks that a normal sync is enough each time.
 
 ## Editor buttons for highlights

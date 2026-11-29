@@ -31,18 +31,19 @@ STAMP = 1_700_000_000
 SRC_FIELDS = ["Kanji", "Bedeutung", "Merkhilfe", "Eselsbrücke", "Wortbeispiel", "Onyomi", "Kunyomi", "SVGPfade"]
 DST_FIELDS = [
     "Kanji", "Bedeutung-DE", "Bedeutung-Override", "Merksatz-Custom", "Merksatz-KI", "Merkhilfe", "Notiz",
-    "Wortbeispiel", "Onyomi", "Kunyomi", "SVGPfade",
+    "Wortbeispiel", "Onyomi", "Kunyomi", "Varianten", "SVGPfade",
 ]
+UP_DECK, FORK_DECK = "RTK Deutsch — Kanji schreiben", "Kanji::Neu"
 SRC_KANJI = ["一", "二", "三", "四", "篭", "六"]  # 篭 is 籠 in the fork, 六 is missing there
 DST_KANJI = ["一", "二", "三", "四", "籠", "[Spazierstock]"]
 
 
-def make_model(col, name, fields, front_field):
+def make_model(col, name, fields, front_field, key="Kanji"):
     mm = col.models
     m = mm.new(name)
     for f in fields:
         mm.add_field(m, mm.new_field(f))
-    for i, (q, a) in enumerate([(f"{{{{{front_field}}}}}", "{{Kanji}}"), ("{{Kanji}}", f"{{{{{front_field}}}}}")]):
+    for i, (q, a) in enumerate([(f"{{{{{front_field}}}}}", f"{{{{{key}}}}}"), (f"{{{{{key}}}}}", f"{{{{{front_field}}}}}")]):
         t = mm.new_template(f"Card {i + 1}")
         t["qfmt"], t["afmt"] = q, a
         mm.add_template(m, t)
@@ -65,8 +66,8 @@ def build_collection(path, fsrs=False):
         col.set_config("fsrs", True)
     src_m = make_model(col, "KanjiDraw", SRC_FIELDS, "Bedeutung")
     dst_m = make_model(col, "Fork", DST_FIELDS, "Bedeutung-DE")
-    old_deck = col.decks.id("RTK Deutsch — Kanji schreiben")
-    new_deck = col.decks.id("Kanji::Neu")
+    old_deck = col.decks.id(UP_DECK)
+    new_deck = col.decks.id(FORK_DECK)
 
     src = {}
     for k in SRC_KANJI:
@@ -79,7 +80,7 @@ def build_collection(path, fsrs=False):
     for k in DST_KANJI:
         n = col.new_note(dst_m)
         n["Kanji"], n["Bedeutung-DE"], n["Merksatz-KI"], n["Merkhilfe"] = k, f"bed-{k}", f"ki-{k}", f"hint-{k}"
-        n["Onyomi"], n["SVGPfade"] = "ON", "<path/>"
+        n["Onyomi"], n["SVGPfade"], n["Varianten"] = "ON", "<path/>", f"var-{k}"
         if k == "一":
             n["Merksatz-Custom"] = "Bennis Satz"
         col.add_note(n, new_deck)
@@ -123,6 +124,14 @@ def build_collection(path, fsrs=False):
     return col, src, dst, originals, cards
 
 
+def deck_ids(col):
+    """(upstream deck id, fork deck id), checking how find_decks sees them."""
+    decks = {d["name"]: d for d in core.find_decks(col)}
+    assert decks[UP_DECK]["kind"] == "upstream" and decks[FORK_DECK]["kind"] == "fork", decks
+    assert decks["Kanji"]["notes"] == decks[FORK_DECK]["notes"]  # parents count their subdecks
+    return decks[UP_DECK]["id"], decks[FORK_DECK]["id"]
+
+
 class MigrationTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -133,10 +142,11 @@ class MigrationTest(unittest.TestCase):
     def run_case(self, fsrs):
         col, src, dst, originals, cards = build_collection(os.path.join(self.tmp.name, f"c{fsrs}.anki2"), fsrs)
         try:
-            sources, forks = core.find_note_types(col)
-            self.assertEqual([s["name"] for s in sources], ["KanjiDraw"])
-            self.assertEqual([f["name"] for f in forks], ["Fork"])
-            plan = core.build_plan(col, sources[0]["id"], forks[0]["id"], originals)
+            up, fork = deck_ids(col)
+            self.assertEqual(core.default_keys(core.deck_fields(col, up), core.deck_fields(col, fork)), ("Kanji", "Kanji"))
+            self.assertEqual([(o, n) for o, n, _ in core.deck_templates(col, up)], [(0, "Card 1"), (1, "Card 2")])
+            plan = core.build_plan(col, up, fork, originals)
+            self.assertTrue(plan.personal_possible)
             self.assertEqual(plan.version, "v3")
             self.assertFalse(plan.blocked)
             self.assertEqual(plan.unmatched, ["六"])
@@ -177,7 +187,7 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(col.get_card(cards(dst["三"])[1]).queue, -3)
 
             # A second run changes nothing.
-            again = core.build_plan(col, sources[0]["id"], forks[0]["id"], originals)
+            again = core.build_plan(col, up, fork, originals)
             self.assertEqual(again.pairs, [])
             core.apply_plan(col, again)
             self.assertEqual(col.get_note(dst["一"])["Merksatz-Custom"], "Bennis Satz<br><br>Mein eigener Satz")
@@ -190,6 +200,7 @@ class MigrationTest(unittest.TestCase):
             for p in plan.pairs:
                 self.assertEqual(col.db.scalar("select count() from revlog where cid = ?", p.dst), history[p.dst])
             self.assertEqual(len(col.find_notes("note:Fork")), len(DST_KANJI))
+            self.assertEqual(col.get_note(dst["一"])["Varianten"], "var-一")
         finally:
             col.close()
 
@@ -218,8 +229,7 @@ class MigrationTest(unittest.TestCase):
             before = col.db.scalar("select count() from revlog where cid = ?", d_cid)
             self.assertGreater(before, 0)
 
-            sources, forks = core.find_note_types(col)
-            plan = core.build_plan(col, sources[0]["id"], forks[0]["id"], originals)
+            plan = core.build_plan(col, *deck_ids(col), originals)
             self.assertIn(("一", 0), {(p.kanji, p.ord) for p in plan.pairs})
             core.apply_plan(col, plan)
             self.assertEqual(core.verify_plan(col, plan), [])
@@ -237,8 +247,7 @@ class MigrationTest(unittest.TestCase):
             deck["terms"] = [["deck:\"RTK Deutsch — Kanji schreiben\" -is:new", 100, 0]]
             col.decks.save(deck)
             col.sched.rebuild_filtered_deck(did)
-            sources, forks = core.find_note_types(col)
-            plan = core.build_plan(col, sources[0]["id"], forks[0]["id"], originals)
+            plan = core.build_plan(col, *deck_ids(col), originals)
             self.assertTrue(plan.blocked)
             with self.assertRaises(ValueError):
                 core.apply_plan(col, plan)
@@ -252,8 +261,7 @@ class MigrationTest(unittest.TestCase):
             older = {"stamp": STAMP + 1, "notes": {k: {**v, "Eselsbrücke": "x"} for k, v in originals["notes"].items()}}
             for i, k in enumerate(("一", "二", "三")):  # edits happen at different times
                 col.db.execute("update notes set mod = ? where id = ?", STAMP + 100 * (i + 1), src[k])
-            sources, forks = core.find_note_types(col)
-            plan = core.build_plan(col, sources[0]["id"], forks[0]["id"], older)
+            plan = core.build_plan(col, *deck_ids(col), older)
             self.assertEqual(plan.version, "older")
             # Only notes changed after import count. Their stories differ from "v3" too, so they are listed:
             # this is the documented noise for older versions. Untouched notes (四, 篭) are not.
@@ -264,14 +272,13 @@ class MigrationTest(unittest.TestCase):
         """Upstream -> fork, then back: the friend re-imports upstream's deck and moves the progress back."""
         col, src, dst, originals, cards = build_collection(os.path.join(self.tmp.name, "b.anki2"), fsrs=True)
         try:
-            ups, forks = core.find_note_types(col)
-            up_mid, fork_mid = ups[0]["id"], forks[0]["id"]
+            up, fork = deck_ids(col)
             # Upstream's package, to re-import later: notes and cards come back with their old ids, so the old
             # cards' review history is attached to them again.
             apkg = os.path.join(self.tmp.name, "upstream.apkg")
             col.export_anki_package(out_path=apkg, options=ExportAnkiPackageOptions(with_scheduling=False),
-                                    limit=DeckIdLimit(col.decks.id("RTK Deutsch — Kanji schreiben")))
-            forward = core.build_plan(col, up_mid, fork_mid, originals)
+                                    limit=DeckIdLimit(up))
+            forward = core.build_plan(col, up, fork, originals)
             core.apply_plan(col, forward)
             core.delete_source(col, forward)
             # Study on: a primitive (no partner upstream) and a card the forward run didn't touch.
@@ -285,10 +292,11 @@ class MigrationTest(unittest.TestCase):
             s_old = cards(new_up["一"])[0]
             self.assertGreater(col.db.scalar("select count() from revlog where cid = ?", s_old), 0)
 
-            ups, forks = core.find_note_types(col)
-            self.assertGreater(forks[0]["studied"], 0)
-            plan = core.build_plan(col, fork_mid, up_mid, originals)
+            up = col.decks.id(UP_DECK)  # re-created by the import
+            self.assertGreater({d["id"]: d for d in core.find_decks(col)}[fork]["studied"], 0)
+            plan = core.build_plan(col, fork, up, originals)
             self.assertTrue(plan.reverse)
+            self.assertFalse(plan.personal_possible)
             self.assertEqual(plan.personal, [])  # never in this direction
             self.assertEqual(plan.primitives, ["[Spazierstock]"])
             self.assertEqual(plan.primitives_studied, 1)
@@ -321,7 +329,7 @@ class MigrationTest(unittest.TestCase):
                                      col.db.scalar("select count() from revlog where cid = ?", p.src), p.kanji)
             self.assertEqual(col.get_card(cards(new_up["二"])[0]).flags, 3)
 
-            again = core.build_plan(col, fork_mid, up_mid, originals)
+            again = core.build_plan(col, fork, up, originals)
             self.assertEqual(again.pairs, [])
 
             removed, decks = core.delete_source(col, plan)
@@ -330,6 +338,115 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(len(col.find_notes("note:Fork")), 1)
         finally:
             col.close()
+
+
+class AnyDeckTest(unittest.TestCase):
+    """The user picks the decks; any two decks work if their notes share a field."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.col = Collection(os.path.join(self.tmp.name, "any.anki2"))
+
+    def tearDown(self):
+        self.col.close()
+        self.tmp.cleanup()
+
+    def add(self, model, deck, **fields):
+        n = self.col.new_note(model)
+        for k, v in fields.items():
+            n[k] = v
+        self.col.add_note(n, self.col.decks.id(deck))
+        return n.id
+
+    def cards(self, nid):
+        return [c.id for c in sorted(self.col.get_note(nid).cards(), key=lambda c: c.ord)]
+
+    def test_other_note_types_and_key_field(self):
+        col = self.col
+        old = make_model(col, "Vokabeln alt", ["Wort", "Bedeutung"], "Bedeutung", key="Wort")
+        one = col.models.new("Vokabeln neu")  # one card per note only, and an extra field
+        for f in ("Wort", "Übersetzung", "Beispiel"):
+            col.models.add_field(one, col.models.new_field(f))
+        t = col.models.new_template("Card 1")
+        t["qfmt"], t["afmt"] = "{{Wort}}", "{{Übersetzung}}"
+        col.models.add_template(one, t)
+        col.models.add(one)
+        one = col.models.by_name("Vokabeln neu")
+        basic = col.models.by_name("Basic")
+        a = self.add(old, "Alt", Wort="Hund", Bedeutung="dog")
+        b = self.add(old, "Alt", Wort="Katze", Bedeutung="cat")
+        self.add(basic, "Alt", Front="x", Back="y")  # no field "Wort"
+        a2 = self.add(one, "Neu", Wort="Hund", Übersetzung="dog")
+        answer(col, self.cards(a)[0], times=2)
+        answer(col, self.cards(a)[1], times=2)
+        answer(col, self.cards(b)[0], times=2)
+
+        decks = {d["name"]: d for d in core.find_decks(col)}
+        src, dst = decks["Alt"]["id"], decks["Neu"]["id"]
+        self.assertIsNone(decks["Alt"]["kind"])
+        self.assertEqual(core.deck_fields(col, src), ["Wort", "Bedeutung", "Front", "Back"])
+        self.assertEqual(core.default_keys(core.deck_fields(col, src), core.deck_fields(col, dst)), ("Wort", "Wort"))
+        self.assertEqual(core.field_examples(col, dst, "Wort"), ["Hund"])
+        plan = core.build_plan(col, src, dst, key_field="Wort")
+        self.assertFalse(plan.personal_possible)
+        self.assertEqual([(p.kanji, p.ord) for p in plan.pairs], [("Hund", 0)])
+        self.assertEqual(plan.missing_cards, [("Hund", 1)])
+        self.assertEqual(plan.unmatched, ["Katze"])
+        self.assertEqual(plan.no_key, 1)
+        core.apply_plan(col, plan)
+        self.assertEqual(core.verify_plan(col, plan), [])
+        self.assertEqual(col.get_card(self.cards(a2)[0]).ivl, col.get_card(self.cards(a)[0]).ivl)
+
+    def test_different_key_fields_and_card_map(self):
+        """Advanced mode: the key has another name in the target, and the cards are in the other order there."""
+        col = self.col
+        old = make_model(col, "Alt", ["Zeichen", "Sinn"], "Sinn", key="Zeichen")
+        new = make_model(col, "Neu", ["Kanji", "Bedeutung"], "Bedeutung")
+        a = self.add(old, "Alt", Zeichen="<b>日</b>", Sinn="Sonne")
+        b = self.add(new, "Neu", Kanji="日", Bedeutung="Sonne")
+        answer(col, self.cards(a)[0], times=2)
+        answer(col, self.cards(a)[1], times=1)
+        decks = {d["name"]: d["id"] for d in core.find_decks(col)}
+        self.assertEqual(core.default_keys(core.deck_fields(col, decks["Alt"]), core.deck_fields(col, decks["Neu"])),
+                         ("Zeichen", "Kanji"))
+        with self.assertRaises(ValueError):
+            core.build_plan(col, decks["Alt"], decks["Neu"], key_field="Zeichen", dst_key_field="Kanji",
+                            card_map={0: 1, 1: 1})
+        only = core.build_plan(col, decks["Alt"], decks["Neu"], key_field="Zeichen", dst_key_field="Kanji",
+                               card_map={0: 1, 1: None})
+        self.assertEqual([(p.ord, p.dst_ord) for p in only.pairs], [(0, 1)])
+        plan = core.build_plan(col, decks["Alt"], decks["Neu"], key_field="Zeichen", dst_key_field="Kanji",
+                               card_map={0: 1, 1: 0})
+        self.assertEqual(plan.note_pairs, [(a, b, "日")])
+        self.assertEqual({(p.src, p.dst) for p in plan.pairs},
+                         {(self.cards(a)[0], self.cards(b)[1]), (self.cards(a)[1], self.cards(b)[0])})
+        core.apply_plan(col, plan)
+        self.assertEqual(core.verify_plan(col, plan), [])
+        self.assertEqual(col.get_card(self.cards(b)[1]).ivl, col.get_card(self.cards(a)[0]).ivl)
+        self.assertEqual(core.build_plan(col, decks["Alt"], decks["Neu"], key_field="Zeichen",
+                                         dst_key_field="Kanji", card_map={0: 1, 1: 0}).pairs, [])
+
+    def test_fork_to_fork_and_nested_decks(self):
+        """Two copies of the fork's note type: primitives match too, 籠 stays 籠."""
+        col = self.col
+        m1 = make_model(col, "Fork", DST_FIELDS, "Bedeutung-DE")
+        m2 = make_model(col, "Fork-Kopie", DST_FIELDS, "Bedeutung-DE")
+        ids = {}
+        for k in ("籠", "[Spazierstock]"):
+            ids[k] = (self.add(m1, "Kanji::Alt", Kanji=k), self.add(m2, "Kanji::Neu", Kanji=k))
+            answer(col, self.cards(ids[k][0])[0], times=2)
+        decks = {d["name"]: d["id"] for d in core.find_decks(col)}
+        plan = core.build_plan(col, decks["Kanji::Alt"], decks["Kanji::Neu"])
+        self.assertFalse(plan.reverse)
+        self.assertEqual(sorted(p.kanji for p in plan.pairs), ["[Spazierstock]", "籠"])
+        self.assertEqual(plan.primitives, [])
+        core.apply_plan(col, plan)
+        self.assertEqual(core.verify_plan(col, plan), [])
+
+        # The parent holds both: the notes in both decks are left alone.
+        nested = core.build_plan(col, decks["Kanji"], decks["Kanji::Neu"])
+        self.assertEqual(nested.overlap, 2)
+        self.assertEqual(nested.pairs, [])
 
 
 def free_port():
@@ -369,8 +486,7 @@ class SyncTest(unittest.TestCase):
                 b.full_upload_or_download(auth=auth, server_usn=None, upload=False)
                 b.reopen(after_full_sync=True)
 
-                sources, forks = core.find_note_types(a)
-                plan = core.build_plan(a, sources[0]["id"], forks[0]["id"], originals)
+                plan = core.build_plan(a, *deck_ids(a), originals)
                 core.apply_plan(a, plan)
                 core.delete_source(a, plan)
                 out = a.sync_collection(auth, False)
@@ -393,12 +509,12 @@ class SyncTest(unittest.TestCase):
 
                 # And back: B re-imports upstream's notes and moves the progress back, A gets it by normal sync.
                 up_model = b.models.by_name("KanjiDraw")
-                deck = b.decks.id("RTK Deutsch — Kanji schreiben")
+                deck = b.decks.id(UP_DECK)
                 for k in ["一", "二", "三", "四", "篭"]:
                     n = b.new_note(up_model)
                     n["Kanji"], n["SVGPfade"] = k, "<path/>"
                     b.add_note(n, deck)
-                back = core.build_plan(b, b.models.by_name("Fork")["id"], up_model["id"])
+                back = core.build_plan(b, b.decks.id(FORK_DECK), deck)
                 self.assertTrue(back.reverse)
                 core.apply_plan(b, back)
                 self.assertEqual(core.verify_plan(b, back), [])
