@@ -3,8 +3,9 @@
 No Qt in here: everything works on an ``anki.collection.Collection`` so it can be tested headless.
 
 Steps: ``build_plan`` (read only) -> ``apply_plan`` -> ``verify_plan`` -> optionally ``delete_source``.
-The direction follows from the note types passed to ``build_plan``. Own edits are only carried from upstream to
-the fork: upstream's note type has no free fields to put the fork's own texts in.
+The user picks any source and target deck; notes are matched by a field both share (``Kanji`` by default), cards by
+their template order. Own edits are only carried from upstream's note type to the fork's (recognised by their
+fields): upstream's note type has no free fields to put the fork's own texts in.
 
 Sync: card and note changes go through Anki's own API (``update_cards``/``update_notes``), which marks them
 for the next normal sync. Review history is *copied* to the new cards with fresh ids, because AnkiWeb ignores
@@ -91,26 +92,110 @@ def has_fields(model: dict, names) -> bool:
     return all(n in have for n in names)
 
 
-def find_note_types(col) -> tuple[list[dict], list[dict]]:
-    """(upstream candidates, fork candidates), each sorted by note count, only types that have notes.
+def note_kind(model: dict) -> str | None:
+    """"fork", "upstream" or None (any other note type)."""
+    if has_fields(model, FORK_FIELDS):
+        return "fork"
+    if has_fields(model, SOURCE_FIELDS) and len(model["tmpls"]) >= 2:
+        return "upstream"
+    return None
 
-    Each entry: {"id", "name", "count" (notes), "studied" (cards that are not new)}.
+
+def _deck_ids(col, did: int) -> list[int]:
+    """The deck and its subdecks."""
+    return list(col.decks.deck_and_child_ids(did))
+
+
+def deck_nids(col, did: int) -> list[int]:
+    """Notes with at least one card in the deck or its subdecks (cards in filtered decks count for their home deck)."""
+    ids = ",".join(str(int(d)) for d in _deck_ids(col, did))
+    return col.db.list(f"select distinct nid from cards where did in ({ids}) or odid in ({ids})")
+
+
+def find_decks(col) -> list[dict]:
+    """Normal decks that hold cards, sorted by name. Subdecks count for their parent too.
+
+    Each entry: {"id", "name", "notes", "studied" (cards that are not new), "kind" (most common note kind, see
+    ``note_kind``), "kind_notes" (notes of that kind)}.
     """
-    sources, forks = [], []
-    for m in col.models.all():
-        count = col.models.use_count(m)
-        if not count or len(m["tmpls"]) < 2:
-            continue
-        studied = col.db.scalar(
-            "select count() from cards where type != 0 and nid in (select id from notes where mid = ?)", m["id"]
+    kinds = {m["id"]: note_kind(m) for m in col.models.all()}
+    out = []
+    for d in col.decks.all_names_and_ids(include_filtered=False):
+        ids = ",".join(str(int(x)) for x in _deck_ids(col, d.id))
+        rows = col.db.all(
+            f"select n.mid, count(distinct n.id), sum(c.type != 0) from cards c join notes n on n.id = c.nid "
+            f"where c.did in ({ids}) or c.odid in ({ids}) group by n.mid"
         )
-        entry = {"id": m["id"], "name": m["name"], "count": count, "studied": studied}
-        if has_fields(m, FORK_FIELDS):
-            forks.append(entry)
-        elif has_fields(m, SOURCE_FIELDS):
-            sources.append(entry)
-    key = lambda e: -e["count"]
-    return sorted(sources, key=key), sorted(forks, key=key)
+        if not rows:
+            continue
+        per_kind = Counter()
+        for mid, notes, _ in rows:
+            per_kind[kinds.get(mid)] += notes
+        kind, kind_notes = per_kind.most_common(1)[0]
+        out.append({
+            "id": d.id,
+            "name": d.name,
+            "notes": sum(r[1] for r in rows),
+            "studied": sum(r[2] or 0 for r in rows),
+            "kind": kind,
+            "kind_notes": kind_notes,
+        })
+    return sorted(out, key=lambda e: e["name"].lower())
+
+
+def deck_note_types(col, did: int) -> list[tuple[dict, int]]:
+    """(note type, notes) for the note types in the deck, most notes first."""
+    nids = deck_nids(col, did)
+    counts = Counter()
+    for i in range(0, len(nids), 500):
+        chunk = ",".join(map(str, nids[i : i + 500]))
+        counts.update(dict(col.db.all(f"select mid, count() from notes where id in ({chunk}) group by mid")))
+    return [(col.models.get(mid), n) for mid, n in counts.most_common()]
+
+
+def deck_fields(col, did: int) -> list[str]:
+    """Field names of the deck's note types, in field order, the note type with the most notes first."""
+    out = []
+    for model, _ in deck_note_types(col, did):
+        out.extend(f["name"] for f in model["flds"] if f["name"] not in out)
+    return out
+
+
+def default_keys(src_fields: list[str], dst_fields: list[str]) -> tuple[str | None, str | None]:
+    """Fields to match by: "Kanji" if both have it, else the first shared field, else each side's first field."""
+    if "Kanji" in src_fields and "Kanji" in dst_fields:
+        return "Kanji", "Kanji"
+    shared = [f for f in src_fields if f in dst_fields]
+    if shared:
+        return shared[0], shared[0]
+    return (src_fields or [None])[0], (dst_fields or [None])[0]
+
+
+def deck_templates(col, did: int) -> list[tuple[int, str, int]]:
+    """(ord, template name, studied cards) of the card types in the deck (names from the most common note type)."""
+    types = deck_note_types(col, did)
+    if not types:
+        return []
+    names = {t["ord"]: t["name"] for t in types[0][0]["tmpls"]}
+    ids = ",".join(str(int(d)) for d in _deck_ids(col, did))
+    rows = col.db.all(
+        f"select ord, sum(type != 0) from cards where did in ({ids}) or odid in ({ids}) group by ord"
+    )
+    studied = {o: n or 0 for o, n in rows}
+    return [(o, names.get(o, f"Karte {o + 1}"), studied.get(o, 0)) for o in sorted(set(names) | set(studied))]
+
+
+def field_examples(col, did: int, name: str, count: int = 4) -> list[str]:
+    """A few non-empty values of the field in the deck, without HTML, shortened."""
+    out = []
+    for nid in deck_nids(col, did):
+        note = col.get_note(nid)
+        value = kanji_key(note[name]) if name in note else ""
+        if value:
+            out.append(value if len(value) <= 24 else value[:23] + "…")
+            if len(out) >= count:
+                break
+    return out
 
 
 @dataclass
@@ -118,8 +203,9 @@ class CardPair:
     src: int
     dst: int
     kanji: str
-    ord: int
+    ord: int  # the source card's number (0-based)
     kind: str  # "progress" (studied card) or "state" (new card that is suspended, buried or flagged)
+    dst_ord: int | None = None  # the target card's number, if it differs
 
 
 @dataclass
@@ -133,21 +219,28 @@ class PersonalEdit:
 
 @dataclass
 class Plan:
-    src_mid: int
-    dst_mid: int
+    src_did: int
+    dst_did: int
+    key_field: str = "Kanji"
+    dst_key_field: str = "Kanji"
+    card_map: dict | None = None  # source card number -> target card number; None: the same number
     note_pairs: list = field(default_factory=list)  # (src_nid, dst_nid, kanji)
     pairs: list = field(default_factory=list)  # CardPair
     personal: list = field(default_factory=list)  # PersonalEdit
     tags: dict = field(default_factory=dict)  # dst_nid -> tags to add
-    unmatched: list = field(default_factory=list)  # source kanji without a target note
-    primitives: list = field(default_factory=list)  # fork -> upstream: primitive notes, which upstream doesn't have
+    unmatched: list = field(default_factory=list)  # source keys without a target note
+    primitives: list = field(default_factory=list)  # fork primitives without a partner (e.g. fork -> upstream)
     primitives_studied: int = 0  # their studied cards (their progress stays on the fork's cards)
-    duplicates: list = field(default_factory=list)  # kanji that occur more than once on either side
-    target_studied: list = field(default_factory=list)  # (kanji, ord): fork card already has progress, skipped
+    no_key: int = 0  # source notes whose note type lacks the key field, or whose key is empty
+    overlap: int = 0  # notes in both decks (nested decks); left alone
+    missing_cards: list = field(default_factory=list)  # (key, ord): the target note has no card with that number
+    duplicates: list = field(default_factory=list)  # keys that occur more than once on either side
+    target_studied: list = field(default_factory=list)  # (key, ord): target card already has progress, skipped
     filtered: list = field(default_factory=list)  # (kanji, ord, side): card sits in a filtered deck
     src_studied: int = 0
     version: str = "unknown"  # upstream source: "v3", "older" or "unknown"
-    reverse: bool = False  # fork -> upstream
+    reverse: bool = False  # fork notes -> upstream notes (only matters for 篭/籠 and the texts)
+    personal_possible: bool = False  # some pairs go from upstream's note type to the fork's
 
     @property
     def blocked(self) -> bool:
@@ -174,68 +267,105 @@ def _cards_by_note(col, nids) -> dict:
     return out
 
 
-def build_plan(col, src_mid: int, dst_mid: int, originals: dict | None = None, personal: bool = True) -> Plan:
-    """Match source notes to target notes and decide what to transfer. Changes nothing.
+def build_plan(
+    col,
+    src_did: int,
+    dst_did: int,
+    originals: dict | None = None,
+    personal: bool = True,
+    key_field: str = "Kanji",
+    dst_key_field: str | None = None,
+    card_map: dict | None = None,
+) -> Plan:
+    """Match the source deck's notes to the target deck's notes and decide what to transfer. Changes nothing.
 
-    Upstream -> fork or fork -> upstream, depending on which note type is the fork's.
+    Works for any two decks. A source note matches the target note whose ``dst_key_field`` (default: the same as
+    ``key_field``) has the same text. ``card_map`` maps source card numbers to target card numbers (0-based); card
+    numbers missing from it are not transferred. Without it, card 1 goes to card 1 and so on.
     """
-    plan = Plan(src_mid=src_mid, dst_mid=dst_mid)
-    src_model = col.models.get(src_mid)
-    dst_model = col.models.get(dst_mid)
-    plan.reverse = has_fields(src_model, FORK_FIELDS)
-    variants = {v: k for k, v in VARIANTS.items()} if plan.reverse else VARIANTS
-    if plan.reverse:
-        personal = False
+    dst_key_field = dst_key_field or key_field
+    if card_map is not None:
+        targets = [d for d in card_map.values() if d is not None]
+        if len(targets) != len(set(targets)):
+            raise ValueError("Zwei Karten können nicht auf dieselbe Zielkarte übertragen werden.")
+    plan = Plan(src_did=src_did, dst_did=dst_did, key_field=key_field, dst_key_field=dst_key_field, card_map=card_map)
+    kinds = {m["id"]: note_kind(m) for m in col.models.all()}
+    dst_nids = deck_nids(col, dst_did)
+    dst_set = set(dst_nids)
+    src_nids = deck_nids(col, src_did)
+    plan.overlap = sum(n in dst_set for n in src_nids)
+    src_all = [col.get_note(n) for n in src_nids if n not in dst_set]
 
-    src_notes = [col.get_note(n) for n in col.models.nids(src_model)]
-    if plan.reverse:
-        primitives = [n for n in src_notes if kanji_key(n["Kanji"]).startswith("[")]
-        plan.primitives = [kanji_key(n["Kanji"]) for n in primitives]
-        if primitives:
-            ids = ",".join(str(n.id) for n in primitives)
-            plan.primitives_studied = col.db.scalar(f"select count() from cards where nid in ({ids}) and type != 0")
-        src_notes = [n for n in src_notes if not kanji_key(n["Kanji"]).startswith("[")]
+    def key_of(note, name=key_field):
+        return kanji_key(note[name]) if name in note else ""
+
+    src_notes = []
+    for n in src_all:
+        if key_of(n):
+            src_notes.append(n)
+        else:
+            plan.no_key += 1
     dst_index: dict = {}
     dst_dupes = set()
-    for nid in col.models.nids(dst_model):
+    for nid in dst_nids:
         note = col.get_note(nid)
-        key = kanji_key(note["Kanji"])
-        if not key or key.startswith("["):  # primitives exist only in the fork
+        key = key_of(note, dst_key_field)
+        if not key:
             continue
         if key in dst_index:
             dst_dupes.add(key)
         dst_index[key] = note
+    dst_kinds = Counter(kinds.get(n.mid) for n in dst_index.values())
+    src_kinds = Counter(kinds.get(n.mid) for n in src_notes)
+    plan.reverse = src_kinds["fork"] > 0 and dst_kinds["upstream"] > 0
+
+    def partner_key(note, key):
+        if (key_field, dst_key_field) != ("Kanji", "Kanji"):
+            return key
+        sk = kinds.get(note.mid)
+        if sk == "upstream" and dst_kinds["fork"]:
+            return VARIANTS.get(key, key)
+        if sk == "fork" and dst_kinds["upstream"]:
+            return {v: k for k, v in VARIANTS.items()}.get(key, key)
+        return key
 
     # Which upstream version? v3 is recognised by the package timestamp the notes keep on import, or by the
     # stories being v3's. For v3 the hashes show exactly which fields the user changed. For older versions
     # the hashes don't fit, so only notes changed after their import count (their timestamp differs from the
     # most common one, which is the package's).
-    stamps = Counter(n.mod for n in src_notes)
+    up_notes = [n for n in src_notes if kinds.get(n.mid) == "upstream"]
+    stamps = Counter(n.mod for n in up_notes)
     stamp = stamps.most_common(1)[0][0] if stamps else None
-    if originals and src_notes and not plan.reverse:
-        ref = _resolve(src_model, "Eselsbrücke")
-        same = sum(
-            1
-            for n in src_notes
-            if ref and field_hash(n[ref]) == originals["notes"].get(kanji_key(n["Kanji"]), {}).get("Eselsbrücke")
-        )
-        is_v3 = originals.get("stamp") in stamps or same >= 0.9 * len(src_notes)
+    if originals and up_notes:
+        same = 0
+        for n in up_notes:
+            ref = _resolve(n.note_type(), "Eselsbrücke")
+            if ref and field_hash(n[ref]) == originals["notes"].get(kanji_key(n["Kanji"]), {}).get("Eselsbrücke"):
+                same += 1
+        is_v3 = originals.get("stamp") in stamps or same >= 0.9 * len(up_notes)
         plan.version = "v3" if is_v3 else "older"
 
-    src_seen = Counter(kanji_key(n["Kanji"]) for n in src_notes)
+    src_seen = Counter(key_of(n) for n in src_notes)
     plan.duplicates = sorted({k for k, c in src_seen.items() if c > 1} | dst_dupes)
 
-    matched = []
+    matched, primitives = [], []
     for note in src_notes:
-        key = kanji_key(note["Kanji"])
+        key = key_of(note)
         if key in plan.duplicates:
             continue
-        dst = dst_index.get(variants.get(key, key))
+        dst = dst_index.get(partner_key(note, key))
         if dst is None:
-            plan.unmatched.append(key)
+            if kinds.get(note.mid) == "fork" and key.startswith("["):
+                plan.primitives.append(key)
+                primitives.append(note.id)
+            else:
+                plan.unmatched.append(key)
             continue
         matched.append((note, dst, key))
         plan.note_pairs.append((note.id, dst.id, key))
+    if primitives:
+        ids = ",".join(map(str, primitives))
+        plan.primitives_studied = col.db.scalar(f"select count() from cards where nid in ({ids}) and type != 0")
 
     src_cards = _cards_by_note(col, [s.id for s, _, _ in matched])
     dst_cards = _cards_by_note(col, [d.id for _, d, _ in matched])
@@ -247,8 +377,12 @@ def build_plan(col, src_mid: int, dst_mid: int, originals: dict | None = None, p
             plan.src_studied += studied
             if not (studied or state_only):
                 continue
-            target = dst_cards.get(dst.id, {}).get(ord_)
+            dst_ord = ord_ if card_map is None else card_map.get(ord_)
+            if dst_ord is None:
+                continue  # not wanted
+            target = dst_cards.get(dst.id, {}).get(dst_ord)
             if target is None:
+                plan.missing_cards.append((key, ord_))
                 continue
             dcid, dtype, dqueue, dflags, dodid = target
             if sodid:
@@ -262,16 +396,20 @@ def build_plan(col, src_mid: int, dst_mid: int, originals: dict | None = None, p
                 continue
             if not studied and (dqueue, dflags) == (squeue, sflags):
                 continue  # status already the same (second run)
-            plan.pairs.append(CardPair(scid, dcid, key, ord_, "progress" if studied else "state"))
+            kind = "progress" if studied else "state"
+            plan.pairs.append(CardPair(scid, dcid, key, ord_, kind, None if dst_ord == ord_ else dst_ord))
 
         if src.tags:
             missing = [t for t in src.tags if not dst.has_tag(t)]
             if missing:
                 plan.tags[dst.id] = missing
 
+        if kinds.get(src.mid) != "upstream" or kinds.get(dst.mid) != "fork":
+            continue
+        plan.personal_possible = True
         touched = plan.version == "v3" or (stamp is not None and src.mod != stamp)
         if personal and touched:
-            plan.personal.extend(_personal_edits(src_model, src, dst, key, originals))
+            plan.personal.extend(_personal_edits(src.note_type(), src, dst, kanji_key(src["Kanji"]), originals))
     return plan
 
 

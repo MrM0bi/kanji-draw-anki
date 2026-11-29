@@ -2,7 +2,8 @@
 
 Ein Anki-Desktop-Add-on (ab Anki 23.10) für den Wechsel zwischen dem KanjiDraw-Deck *„RTK Deutsch – Kanji
 schreiben“* (upstream, hier **Original-Deck**) und dem Deck dieses Forks (**Mobi-Deck**), in beide Richtungen. Es
-überträgt den Lernfortschritt auf die Karten des anderen Decks, damit niemand von vorn anfangen muss.
+überträgt den Lernfortschritt auf die Karten des anderen Decks, damit niemand von vorn anfangen muss. Quell- und
+Zielstapel wählst du selbst, es geht also auch zwischen beliebigen anderen Stapeln.
 
 **Download:** [`dist/kanji_draw_migration.ankiaddon`](dist/kanji_draw_migration.ankiaddon) (auf GitHub: Datei öffnen →
 *Download raw file*).
@@ -15,11 +16,13 @@ schreiben“* (upstream, hier **Original-Deck**) und dem Deck dieses Forks (**Mo
 | Wiederholungsverlauf | jede Wiederholung, als Kopie (siehe unten) |
 | Neue Karten | ausgesetzt, zurückgestellt und markiert bleibt erhalten |
 | Schlagwörter | alle, z. B. `leech` |
-| Eigene Änderungen | nur Original → Mobi: `Eselsbrücke` → `Merksatz-Custom`, `Bedeutung` → `Bedeutung-Override`, `Merkhilfe`, `Wortbeispiel` und Lesungen → `Notiz` (mit Beschriftung). Vorhandener Text bleibt, das Eigene wird angehängt. |
+| Eigene Änderungen | nur von Notizen des Original-Decks zu Notizen des Mobi-Decks (an ihren Feldern erkannt): `Eselsbrücke` → `Merksatz-Custom`, `Bedeutung` → `Bedeutung-Override`, `Merkhilfe`, `Wortbeispiel` und Lesungen → `Notiz` (mit Beschriftung). Vorhandener Text bleibt, das Eigene wird angehängt. |
 | Stapel-Optionen | auf Wunsch: das Optionen-Preset des bisherigen Stapels (Limits, FSRS-Parameter) |
 
-Zuordnung: gleiches Kanji im Feld `Kanji`, Karte 1 → Karte 1 (Zeichnen), Karte 2 → Karte 2 (Bedeutung). 篭 im
-Original-Deck ist 籠 im Mobi-Deck.
+Zuordnung: gleicher Inhalt im Feld `Kanji`, Karte 1 → Karte 1 (Zeichnen), Karte 2 → Karte 2 (Bedeutung). 篭 im
+Original-Deck ist 籠 im Mobi-Deck. Im erweiterten Modus sind die Felder (auch mit verschiedenen Namen je Stapel) und
+die Karten-Zuordnung wählbar.
+Unterstapel gehören zu ihrem Oberstapel; Notizen, die in beiden gewählten Stapeln liegen, bleiben unberührt.
 
 **Primitive** gibt es nur im Mobi-Deck. Original → Mobi kommen sie als neue Karten dazu. Mobi → Original bleiben sie
 mit ihrem Fortschritt im Mobi-Deck stehen; den Stapel kann man danach selbst löschen.
@@ -33,8 +36,14 @@ Wer zurückwechselt, behält seine Texte im Mobi-Deck (oder in der Sicherung).
 2. Das Deck importieren, zu dem du wechselst (Datei → Importieren).
 3. Dieses Add-on installieren: Extras → Erweiterungen → *Aus Datei installieren…* → `kanji_draw_migration.ankiaddon`,
    Anki neu starten.
-4. Extras → *KanjiDraw: Lernfortschritt übernehmen…* Die **Richtung** ist vorausgewählt (weg von dem Deck mit dem
-   meisten Fortschritt), bitte prüfen. Die Vorschau zeigt, was passiert; noch wird nichts geändert.
+4. Extras → *KanjiDraw: Lernfortschritt übernehmen…*
+   - **Einfach** (Original- ↔ Mobi-Deck): Beide Decks werden automatisch gefunden, nur die **Richtung** ist zu
+     prüfen (vorausgewählt: weg von dem Deck mit dem meisten Fortschritt).
+   - **Erweitert** (beliebige Stapel): **Von** und **Nach** wählen (*⇅ Tauschen* dreht die Richtung um), das Feld
+     zum Zuordnen je Stapel (mit Beispielwerten) und für jede Karte die Zielkarte oder *nicht übernehmen*. Die
+     Tabelle *Zuordnung prüfen* zeigt einige zugeordnete Notizpaare; mit der Maus darüber die ganze Notiz.
+
+   Die Vorschau zeigt, was passiert; noch wird nichts geändert.
 5. *Übernehmen*: Das Add-on erstellt zuerst eine Sicherungskopie, überträgt dann alles und prüft jede Karte.
 6. Es bietet an, die übertragenen Notizen im bisherigen Deck zu löschen. Bestätigen, wenn alles stimmt.
 7. **Normal synchronisieren**, dann die anderen Geräte. Ein Voll-Upload ist nicht nötig.
@@ -80,6 +89,7 @@ uv run --no-project --with anki==26.5 python -I -m unittest discover -s Tests/mi
 
 Die Tests ([Tests/migration](../Tests/migration/test_migration.py)) bauen Sammlungen mit SM-2 und FSRS, lernen Karten
 in allen Zuständen und prüfen Übertragung, Prüfung, zweiten Durchlauf, Löschen, gefilterte Stapel, ältere Versionen
-und den Weg zurück (Mobi → Original). Ein Test synchronisiert über Ankis eigenen Sync-Server mit einem zweiten Gerät
+den Weg zurück (Mobi → Original) und andere Stapel (eigene Notiztypen, verschieden benannte Zuordnungsfelder,
+vertauschte und ausgelassene Karten, Mobi → Mobi, verschachtelte Stapel). Ein Test synchronisiert über Ankis eigenen Sync-Server mit einem zweiten Gerät
 hin und zurück und prüft, dass jedes Mal ein normaler Sync reicht. Ein weiterer schlägt fehl, wenn
 `dist/kanji_draw_migration.ankiaddon` nicht zu den Quelldateien passt.
