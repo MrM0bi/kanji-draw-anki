@@ -119,6 +119,9 @@ hand.
   parts the book treats as one were combined (e.g. 仙 Einsiedler, Spruchband, 甬 Landvermesser). Primitives such as
   扌 Finger now carry their star everywhere, and some primitive notes got their parts in the tree. A few stories
   that still used upstream names (里 "ri" → Computer) or didn't match the tree were rewritten.
+- **Component trees, stroke splits (2026-11-29).** Two splits checked against the stroke paths. 聿 Pinsel (律 書 筆 建
+  …): Rechen is Besen + the last vertical, the two horizontals between are 二 zwei. 兼 gleichzeitig (嫌 鎌 謙 廉): the
+  top horizontal belongs to the Hörner (䒑, 3 strokes), Rechen is Besen + one vertical, Stock is the other.
 
 ### Earlier cleanup of this deck (before v3)
 
