@@ -124,6 +124,8 @@ hand.
   top horizontal belongs to the Hörner (䒑, 3 strokes), Rechen is Besen + one vertical, Stock is the other. 升
   Messkästchen (昇 飛): 千 is strokes 1-3, the last vertical is the extra Tropfen. 卆 Golfspiel
   (砕 粋 酔) now shows its parts 九 and 十.
+- **Same keyword on a kanji and a primitive (2026-12-22).** 富 Reichtum lists the primitive 畐 Reichtum as a
+  variant, and the primitive's `Notiz` points to the full kanji.
 
 ### Earlier cleanup of this deck (before v3)
 
