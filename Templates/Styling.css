@@ -7195,9 +7195,10 @@ html.kd-design-minimal .primitive-label {
     box-shadow: 0 0 0 2px var(--bg-main);
 }
 
+/* right: 0 keeps the tag over the keyword's own text, clear of a neighbouring pill's tag (8px gap on phones) */
 html.kd-design-minimal .card-title > .primitive-label {
     top: -14px;
-    right: -12px;
+    right: 0;
     background: var(--prim-bg);
     color: var(--text-muted);
     box-shadow: 0 0 0 2px var(--bg-main);
