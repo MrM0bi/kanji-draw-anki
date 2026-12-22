@@ -35,6 +35,16 @@
             t.style.setProperty('font-size', fs + 'px', 'important');
         }
     });
+    // fork: primitive notes ("[name]" in Kanji, passed as data-kd-kanji) tag the keyword pill itself, so a keyword
+    // that is both a kanji and a primitive (e.g. Reichtum) can be told apart. Added after fitting, which measures
+    // the pill's scroll width.
+    document.querySelectorAll('.card-title').forEach(function (t) {
+        if (!/^\s*\[/.test(t.getAttribute('data-kd-kanji') || '') || t.querySelector('.primitive-label')) return;
+        var tag = document.createElement('span');
+        tag.className = 'primitive-label';
+        tag.textContent = 'Primitive';
+        t.appendChild(tag);
+    });
     // The tag belongs on the top-right pill (last pill of the first row). Which pill that is depends on the
     // wrapping, so it is moved into that pill after layout and again when the window is resized.
     var placeTags = function () {

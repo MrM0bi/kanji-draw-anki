@@ -2144,6 +2144,20 @@ html[data-jp-theme="okinawa"] .night_mode .forest-scenery .fs-pebbles {
     white-space: nowrap;
 }
 
+/* fork: primitive notes tag their keyword pill too (kd-fork-primitive-chips.js), in addition to the tag on
+   the primitive-meaning pills. The title pill is filled, so the tag is drawn inverted there to stay visible. */
+.card-title > .primitive-label {
+    background: var(--surface);
+    color: var(--title-bg);
+    box-shadow: 0 0 0 2px var(--title-bg);
+}
+
+.nightMode .card-title > .primitive-label,
+.night_mode .card-title > .primitive-label {
+    color: var(--title-text);
+    box-shadow: 0 0 0 2px var(--title-border);
+}
+
 html.kd-enter .kd-title-row .primitive-box {
     animation: kdRiseIn 0.18s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; /* fork: reveal with the keyword */
 }
@@ -7176,6 +7190,15 @@ html.kd-design-minimal .primitive-box {
 html.kd-design-minimal .primitive-label {
     top: -12px;
     right: -14px;
+    background: var(--prim-bg);
+    color: var(--text-muted);
+    box-shadow: 0 0 0 2px var(--bg-main);
+}
+
+/* right: 0 keeps the tag over the keyword's own text, clear of a neighbouring pill's tag (8px gap on phones) */
+html.kd-design-minimal .card-title > .primitive-label {
+    top: -14px;
+    right: 0;
     background: var(--prim-bg);
     color: var(--text-muted);
     box-shadow: 0 0 0 2px var(--bg-main);

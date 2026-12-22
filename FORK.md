@@ -216,6 +216,9 @@ Each entry: what it does, then where the code is. *Upstream candidate* marks gen
   a `PRIMITIVE` tag on the top-right pill. Pills wrap one by one. On phones, short pills share a row even at
   320 px. *Code:* `src/front/kd-fork-primitive-chips.js` (`.kd-title-row`, `.primitive-group` with
   `display: contents`, `.primitive-box`, `.primitive-label`; a ResizeObserver repositions the tag).
+- **Primitive tag on primitive notes.** On primitive notes the keyword pill gets its own `PRIMITIVE` tag, so a
+  keyword that is both a kanji and a primitive (e.g. Reichtum, Werkzeug) shows which one to draw. The fronts pass
+  `Kanji` as `data-kd-kanji` on the title to detect the leading `[`. *Code:* same script, `.card-title > .primitive-label`.
 - **Long keywords.** Long one-word keywords hyphenate (German) or shrink to fit instead of running into the gear
   button. Only the keyword is fitted, after the primitive meanings are moved out.
 - **Faster pill reveal.** Keyword and primitive pills enter together in 0.18 s without stagger. Card 2 reveals
